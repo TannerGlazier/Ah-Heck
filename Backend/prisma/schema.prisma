@@ -1,0 +1,81 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model Player {
+  id         String       @id @default(cuid())
+  name       String       @unique
+  createdAt  DateTime     @default(now())
+  updatedAt  DateTime     @updatedAt
+  gamePlayers GamePlayer[]
+  roundScores RoundScore[]
+}
+
+model Game {
+  id                   String       @id @default(cuid())
+  title                String?
+  status               String       @default("active")
+  startingCards        Int
+  stepDown             Int
+  includeForeheadRound Boolean      @default(false)
+  currentRoundIndex    Int          @default(0)
+  startedAt            DateTime     @default(now())
+  finishedAt           DateTime?
+  createdAt            DateTime     @default(now())
+  updatedAt            DateTime     @updatedAt
+  gamePlayers          GamePlayer[]
+  rounds               Round[]
+}
+
+model GamePlayer {
+  id          String       @id @default(cuid())
+  gameId       String
+  playerId     String
+  seat         Int
+  createdAt    DateTime     @default(now())
+  game         Game         @relation(fields: [gameId], references: [id], onDelete: Cascade)
+  player       Player       @relation(fields: [playerId], references: [id], onDelete: Cascade)
+  roundScores  RoundScore[]
+
+  @@unique([gameId, playerId])
+  @@unique([gameId, seat])
+}
+
+model Round {
+  id          String       @id @default(cuid())
+  gameId       String
+  index        Int
+  cardCount    Int
+  label        String
+  type         String       @default("standard")
+  isCompleted  Boolean      @default(false)
+  completedAt  DateTime?
+  createdAt    DateTime     @default(now())
+  game         Game         @relation(fields: [gameId], references: [id], onDelete: Cascade)
+  roundScores  RoundScore[]
+
+  @@unique([gameId, index])
+}
+
+model RoundScore {
+  id           String      @id @default(cuid())
+  roundId       String
+  gamePlayerId  String
+  playerId      String
+  bid           Int
+  tricksWon     Int
+  bonusAwarded  Boolean
+  points        Int
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+  round         Round       @relation(fields: [roundId], references: [id], onDelete: Cascade)
+  gamePlayer    GamePlayer  @relation(fields: [gamePlayerId], references: [id], onDelete: Cascade)
+  player        Player      @relation(fields: [playerId], references: [id], onDelete: Cascade)
+
+  @@unique([roundId, gamePlayerId])
+}

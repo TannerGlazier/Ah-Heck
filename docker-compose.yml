@@ -1,0 +1,22 @@
+services:
+  backend:
+    build:
+      context: ./Backend
+    environment:
+      PORT: 3000
+      DATABASE_URL: file:/app/data/ahheck.db
+    volumes:
+      - ahheck_data:/app/data
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./Frontend
+    ports:
+      - "80:80"
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+volumes:
+  ahheck_data:
