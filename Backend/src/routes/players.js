@@ -77,6 +77,25 @@ router.post('/', async (request, response) => {
   });
 });
 
+router.delete('/:id', async (request, response) => {
+  const { id } = idSchema.parse(request.params);
+  const player = await prisma.player.findUnique({
+    where: { id },
+  });
+
+  if (!player) {
+    return response.status(404).json({
+      message: 'Player not found.',
+    });
+  }
+
+  await prisma.player.delete({
+    where: { id },
+  });
+
+  return response.status(204).send();
+});
+
 router.get('/:id/history', async (request, response) => {
   const { id } = idSchema.parse(request.params);
   const player = await prisma.player.findUnique({

@@ -1,15 +1,43 @@
 <script setup>
 import { onMounted, ref } from 'vue';
-import { useRoute } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 
 import MaterialIcon from '../components/MaterialIcon.vue';
 import { formatDate } from '../lib/format';
 import { usePlayerStore } from '../stores/players';
 
 const route = useRoute();
+const router = useRouter();
 const playerStore = usePlayerStore();
 const payload = ref(null);
 const errorMessage = ref('');
+const deleting = ref(false);
+
+async function deletePlayer() {
+  if (!payload.value) {
+    return;
+  }
+
+  const confirmed = window.confirm(
+    `Are you sure you want to remove ${payload.value.player.name}? This will delete the player and all related history data from the database.`,
+  );
+
+  if (!confirmed) {
+    return;
+  }
+
+  deleting.value = true;
+  errorMessage.value = '';
+
+  try {
+    await playerStore.deletePlayer(route.params.id);
+    router.push({ name: 'players' });
+  } catch (error) {
+    errorMessage.value = error.message;
+  } finally {
+    deleting.value = false;
+  }
+}
 
 onMounted(async () => {
   try {
@@ -23,8 +51,21 @@ onMounted(async () => {
 <template>
   <section v-if="payload" class="stack">
     <article class="card stack-sm">
-      <p class="eyebrow">Player profile</p>
-      <h2>{{ payload.player.name }}</h2>
+      <div class="stack-sm">
+        <p class="eyebrow">Player profile</p>
+        <div class="flex justify-between items-center gap-sm">
+          <h2>{{ payload.player.name }}</h2>
+          <button
+            class="button button-danger button-small"
+            type="button"
+            :disabled="deleting"
+            @click="deletePlayer"
+          >
+            <MaterialIcon name="delete" :size="18" />
+            Remove player
+          </button>
+        </div>
+      </div>
     </article>
 
     <article class="grid">

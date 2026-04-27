@@ -27,6 +27,13 @@ export const usePlayerStore = defineStore('players', {
 
       return player;
     },
+    async deletePlayer(id) {
+      await apiRequest(`/players/${id}`, {
+        method: 'DELETE',
+      });
+
+      this.players = this.players.filter((player) => player.id !== id);
+    },
     async fetchPlayerHistory(id) {
       return apiRequest(`/players/${id}/history`);
     },
