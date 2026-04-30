@@ -16,7 +16,9 @@ const errorMessage = ref('');
 const successMessage = ref('');
 const screenWidth = ref(window.innerWidth);
 const saving = ref(false);
+const savingBets = ref(false);
 const undoing = ref(false);
+const DRAFT_STORAGE_KEY_PREFIX = 'ah-heck-round-draft';
 
 const game = computed(() => gameStore.currentGame);
 const players = computed(() => game.value?.players || []);
@@ -56,6 +58,66 @@ function getRoundColumnLabel(round) {
   return `${round.cardCount} cards`;
 }
 
+function getDraftStorageKey(gameId, roundIndex) {
+  return `${DRAFT_STORAGE_KEY_PREFIX}:${gameId}:${roundIndex}`;
+}
+
+function normalizeEntryValue(value) {
+  if (value === '' || value === null || value === undefined) {
+    return '';
+  }
+
+  const normalized = Number(value);
+  return Number.isFinite(normalized) ? normalized : '';
+}
+
+function getRoundDraft(gameId, roundIndex) {
+  try {
+    const rawDraft = window.localStorage.getItem(getDraftStorageKey(gameId, roundIndex));
+
+    if (!rawDraft) {
+      return null;
+    }
+
+    const parsedDraft = JSON.parse(rawDraft);
+    return typeof parsedDraft === 'object' && parsedDraft ? parsedDraft : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveRoundDraft(gameId, roundIndex) {
+  try {
+    const entries = {};
+
+    players.value.forEach((player) => {
+      const entry = roundEntries.value[player.gamePlayerId] || {};
+      entries[player.gamePlayerId] = {
+        bid: normalizeEntryValue(entry.bid),
+        tricksWon: normalizeEntryValue(entry.tricksWon),
+      };
+    });
+
+    window.localStorage.setItem(
+      getDraftStorageKey(gameId, roundIndex),
+      JSON.stringify({
+        entries,
+        savedAt: new Date().toISOString(),
+      }),
+    );
+  } catch {
+    // Ignore localStorage write issues so gameplay is never blocked.
+  }
+}
+
+function clearRoundDraft(gameId, roundIndex) {
+  try {
+    window.localStorage.removeItem(getDraftStorageKey(gameId, roundIndex));
+  } catch {
+    // Ignore localStorage cleanup issues.
+  }
+}
+
 function syncRoundEntries() {
   if (!selectedRound.value) {
     roundEntries.value = {};
@@ -70,6 +132,31 @@ function syncRoundEntries() {
       tricksWon: existingScore?.tricksWon ?? '',
     };
   });
+
+  if (game.value && !selectedRound.value.isCompleted) {
+    const draft = getRoundDraft(game.value.id, selectedRound.value.index);
+    const draftEntries = draft?.entries || {};
+
+    players.value.forEach((player) => {
+      const draftEntry = draftEntries[player.gamePlayerId];
+
+      if (!draftEntry) {
+        return;
+      }
+
+      const draftBid = normalizeEntryValue(draftEntry.bid);
+      const draftTricksWon = normalizeEntryValue(draftEntry.tricksWon);
+
+      if (draftBid !== '') {
+        nextEntries[player.gamePlayerId].bid = draftBid;
+      }
+
+      if (draftTricksWon !== '') {
+        nextEntries[player.gamePlayerId].tricksWon = draftTricksWon;
+      }
+    });
+  }
+
   roundEntries.value = nextEntries;
 }
 
@@ -117,10 +204,12 @@ async function saveRound() {
   }
 
   saving.value = true;
+  const roundIndexToSave = selectedRoundIndex.value;
 
   try {
     const previousCurrentRound = game.value?.currentRoundIndex ?? selectedRoundIndex.value;
-    const updatedGame = await gameStore.saveRound(game.value.id, selectedRoundIndex.value, scores);
+    const updatedGame = await gameStore.saveRound(game.value.id, roundIndexToSave, scores);
+    clearRoundDraft(game.value.id, roundIndexToSave);
 
     if (updatedGame.status === 'finished') {
       router.push(`/game/${updatedGame.id}/summary`);
@@ -136,6 +225,42 @@ async function saveRound() {
     errorMessage.value = error.message;
   } finally {
     saving.value = false;
+  }
+}
+
+async function saveBets() {
+  if (!selectedRound.value || !game.value || selectedRound.value.isCompleted) {
+    return;
+  }
+
+  errorMessage.value = '';
+  successMessage.value = '';
+
+  const bids = players.value.map((player) => {
+    const entry = roundEntries.value[player.gamePlayerId] || {};
+    return {
+      gamePlayerId: player.gamePlayerId,
+      bid: Number(entry.bid),
+    };
+  });
+
+  if (bids.some((bid) => Number.isNaN(bid.bid))) {
+    errorMessage.value = 'Enter a bid for every player before saving bets.';
+    return;
+  }
+
+  if (bids.some((bid) => bid.bid < 0 || bid.bid > selectedRound.value.cardCount)) {
+    errorMessage.value = `Bids must be between 0 and ${selectedRound.value.cardCount}.`;
+    return;
+  }
+
+  savingBets.value = true;
+
+  try {
+    saveRoundDraft(game.value.id, selectedRound.value.index);
+    successMessage.value = 'Bets saved on this device. You can add tricks later.';
+  } finally {
+    savingBets.value = false;
   }
 }
 
@@ -284,6 +409,15 @@ onUnmounted(() => {
       <p v-if="successMessage" class="notice success">{{ successMessage }}</p>
 
       <div class="button-row">
+        <button
+          class="button button-secondary"
+          type="button"
+          :disabled="savingBets || selectedRound?.isCompleted"
+          @click="saveBets"
+        >
+          <MaterialIcon name="save" :size="18" />
+          <span>{{ savingBets ? 'Saving...' : 'Save bets' }}</span>
+        </button>
         <button class="button" type="button" :disabled="saving" @click="saveRound">
           <MaterialIcon name="check" :size="18" />
           <span>{{ saving ? 'Saving...' : 'Save round' }}</span>
