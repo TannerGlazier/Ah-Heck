@@ -7,6 +7,12 @@ import { serializeGame, serializeGameSummary } from '../lib/serializers.js';
 
 const router = Router();
 
+function asyncHandler(fn) {
+  return (request, response, next) => {
+    Promise.resolve(fn(request, response, next)).catch(next);
+  };
+}
+
 const playerSelectionSchema = z
   .object({
     playerId: z.string().min(1).optional(),
@@ -471,7 +477,7 @@ async function importGamesFromExport(exportPayload, playerIdMap) {
   };
 }
 
-router.post('/import', async (request, response) => {
+router.post('/import', asyncHandler(async (request, response) => {
   const payload = importPayloadSchema.parse(request.body);
   const existingPlayers = await prisma.player.findMany();
   const { playerIdMap, createdPlayers } = await resolveImportPlayerMatches(
@@ -487,7 +493,7 @@ router.post('/import', async (request, response) => {
     importedPlayers: createdPlayers.length,
     importedRoundScores: roundScoreCount,
   });
-});
+}));
 
 router.post('/', async (request, response) => {
   const payload = createGameSchema.parse(request.body);
