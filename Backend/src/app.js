@@ -6,6 +6,13 @@ import { ZodError } from 'zod';
 import gamesRouter from './routes/games.js';
 import playersRouter from './routes/players.js';
 
+export class HttpError extends Error {
+  constructor(statusCode, message) {
+    super(message);
+    this.statusCode = statusCode;
+  }
+}
+
 export function createApp() {
   const app = express();
 
@@ -33,7 +40,8 @@ export function createApp() {
     }
 
     if (error instanceof Error) {
-      return response.status(500).json({
+      const statusCode = error.statusCode || 500;
+      return response.status(statusCode).json({
         message: error.message,
       });
     }

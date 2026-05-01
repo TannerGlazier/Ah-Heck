@@ -7,6 +7,13 @@ import { serializeGame, serializeGameSummary } from '../lib/serializers.js';
 
 const router = Router();
 
+class BadRequestError extends Error {
+  constructor(message) {
+    super(message);
+    this.statusCode = 400;
+  }
+}
+
 function asyncHandler(fn) {
   return (request, response, next) => {
     Promise.resolve(fn(request, response, next)).catch(next);
@@ -60,10 +67,10 @@ const importedGameSchema = z.object({
   stepDown: z.coerce.number().int().min(1),
   includeForeheadRound: z.coerce.boolean().optional().default(false),
   currentRoundIndex: z.coerce.number().int().min(0).optional(),
-  startedAt: z.string().optional(),
+  startedAt: z.string().nullable().optional(),
   finishedAt: z.string().nullable().optional(),
-  createdAt: z.string().optional(),
-  updatedAt: z.string().optional(),
+  createdAt: z.string().nullable().optional(),
+  updatedAt: z.string().nullable().optional(),
 }).passthrough();
 
 const importedGamePlayerSchema = z.object({
@@ -71,7 +78,7 @@ const importedGamePlayerSchema = z.object({
   gameId: z.string().min(1),
   playerId: z.string().min(1),
   seat: z.coerce.number().int().min(0),
-  createdAt: z.string().optional(),
+  createdAt: z.string().nullable().optional(),
 }).passthrough();
 
 const importedRoundSchema = z.object({
@@ -82,8 +89,8 @@ const importedRoundSchema = z.object({
   label: z.string(),
   type: z.string().optional(),
   isCompleted: z.coerce.boolean().optional(),
-  completedAt: z.string().optional(),
-  createdAt: z.string().optional(),
+  completedAt: z.string().nullable().optional(),
+  createdAt: z.string().nullable().optional(),
 }).passthrough();
 
 const importedRoundScoreSchema = z.object({
@@ -95,8 +102,8 @@ const importedRoundScoreSchema = z.object({
   tricksWon: z.coerce.number().int().min(0),
   bonusAwarded: z.coerce.boolean().optional(),
   points: z.coerce.number().int().optional(),
-  createdAt: z.string().optional(),
-  updatedAt: z.string().optional(),
+  createdAt: z.string().nullable().optional(),
+  updatedAt: z.string().nullable().optional(),
 }).passthrough();
 
 const playerMatchSchema = z.object({
@@ -177,7 +184,7 @@ async function resolvePlayers(selectedPlayers) {
       });
 
       if (!player) {
-        throw new Error(`Player ${playerSelection.playerId} was not found.`);
+        throw new BadRequestError(`Player ${playerSelection.playerId} was not found.`);
       }
 
       resolvedPlayers.push({
@@ -291,17 +298,17 @@ async function resolveImportPlayerMatches(existingPlayers, importedPlayers, play
   for (const match of playerMatches) {
     const importedPlayer = importedPlayers.find((player) => player.id === match.importedPlayerId);
     if (!importedPlayer) {
-      throw new Error(`Imported player ${match.importedPlayerId} was not found.`);
+      throw new BadRequestError(`Imported player ${match.importedPlayerId} was not found.`);
     }
 
     if (match.action === 'merge') {
       if (!match.targetPlayerId) {
-        throw new Error(`Merge target missing for imported player ${importedPlayer.name}.`);
+        throw new BadRequestError(`Merge target missing for imported player ${importedPlayer.name}.`);
       }
 
       const targetPlayer = existingPlayersById.get(match.targetPlayerId);
       if (!targetPlayer) {
-        throw new Error(`Target player ${match.targetPlayerId} was not found.`);
+        throw new BadRequestError(`Target player ${match.targetPlayerId} was not found.`);
       }
 
       playerIdMap.set(importedPlayer.id, targetPlayer.id);
@@ -312,11 +319,11 @@ async function resolveImportPlayerMatches(existingPlayers, importedPlayers, play
     const normalizedNewName = normalizePlayerName(newName);
 
     if (existingNames.has(normalizedNewName)) {
-      throw new Error(`Cannot create player "${newName}" because that name already exists.`);
+      throw new BadRequestError(`Cannot create player "${newName}" because that name already exists.`);
     }
 
     if (createNames.has(normalizedNewName)) {
-      throw new Error(`Cannot create duplicate new player name "${newName}" within the import.`);
+      throw new BadRequestError(`Cannot create duplicate new player name "${newName}" within the import.`);
     }
 
     createNames.add(normalizedNewName);
@@ -388,7 +395,7 @@ async function importGamesFromExport(exportPayload, playerIdMap) {
           create: importedGamePlayers.map((gamePlayer) => {
             const playerId = playerIdMap.get(gamePlayer.playerId);
             if (!playerId) {
-              throw new Error(`Imported game player ${gamePlayer.id} references an unknown player.`);
+              throw new BadRequestError(`Imported game player ${gamePlayer.id} references an unknown player.`);
             }
 
             return {
@@ -424,7 +431,7 @@ async function importGamesFromExport(exportPayload, playerIdMap) {
         (created) => created.seat === gamePlayer.seat && created.playerId === playerIdMap.get(gamePlayer.playerId),
       );
       if (!createdGamePlayer) {
-        throw new Error(`Failed to import game player ${gamePlayer.id} for game ${importedGame.id}.`);
+        throw new BadRequestError(`Failed to import game player ${gamePlayer.id} for game ${importedGame.id}.`);
       }
 
       gamePlayerIdMap.set(gamePlayer.id, createdGamePlayer.id);
@@ -433,7 +440,7 @@ async function importGamesFromExport(exportPayload, playerIdMap) {
     for (const round of createdRounds) {
       const importedRound = importedRounds.find((candidate) => candidate.index === round.index);
       if (!importedRound) {
-        throw new Error(`Failed to import round for game ${importedGame.id}.`);
+        throw new BadRequestError(`Failed to import round for game ${importedGame.id}.`);
       }
 
       roundIdMap.set(importedRound.id, round.id);
@@ -446,7 +453,7 @@ async function importGamesFromExport(exportPayload, playerIdMap) {
       const playerId = playerIdMap.get(score.playerId);
 
       if (!roundId || !gamePlayerId || !playerId) {
-        throw new Error(`Imported round score ${score.id} references unknown round, player, or game player.`);
+        throw new BadRequestError(`Imported round score ${score.id} references unknown round, player, or game player.`);
       }
 
       return {

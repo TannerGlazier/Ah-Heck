@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { RouterLink } from 'vue-router';
 
 import MaterialIcon from '../components/MaterialIcon.vue';
@@ -14,6 +14,13 @@ const errorMessage = ref('');
 const successMessage = ref('');
 const isImporting = ref(false);
 const playerMappings = reactive({});
+
+// Reapply mappings when existing players load
+watch(existingPlayers, () => {
+  if (importedData.value) {
+    applyMappings();
+  }
+});
 
 const importedPlayers = computed(() => importedData.value?.players || []);
 const importedGameCount = computed(() => importedData.value?.games?.length || 0);
@@ -73,7 +80,7 @@ function resetImportState() {
 }
 
 function applyMappings() {
-  if (!importedData.value) {
+  if (!importedData.value || !existingPlayers.value.length) {
     return;
   }
 
@@ -105,6 +112,12 @@ function handleFileChange(event) {
       }
 
       importedData.value = parsed;
+      
+      // Ensure existing players are loaded before applying mappings
+      if (!existingPlayers.value.length) {
+        await loadExistingPlayers();
+      }
+      
       applyMappings();
       successMessage.value = '';
       errorMessage.value = '';
