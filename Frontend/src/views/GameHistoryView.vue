@@ -52,6 +52,10 @@ onMounted(async () => {
           <MaterialIcon name="download" :size="18" />
           <span>Export history</span>
         </a>
+        <RouterLink class="button button-secondary" to="/import">
+          <MaterialIcon name="upload" :size="18" />
+          <span>Import history</span>
+        </RouterLink>
         <RouterLink class="button button-secondary" to="/setup">
           <MaterialIcon name="add" :size="18" />
           <span>Start another</span>

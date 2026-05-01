@@ -7,6 +7,7 @@ import GameView from '../views/GameView.vue';
 import HomeView from '../views/HomeView.vue';
 import PlayerHistoryView from '../views/PlayerHistoryView.vue';
 import PlayerListView from '../views/PlayerListView.vue';
+import ImportView from '../views/ImportView.vue';
 
 const router = createRouter({
   history: createWebHistory(),
@@ -45,6 +46,11 @@ const router = createRouter({
       path: '/players/:id',
       name: 'player-history',
       component: PlayerHistoryView,
+    },
+    {
+      path: '/import',
+      name: 'import',
+      component: ImportView,
     },
   ],
   scrollBehavior() {

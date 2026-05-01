@@ -41,6 +41,74 @@ const saveRoundSchema = z.object({
   scores: z.array(roundScoreSchema).min(1),
 });
 
+const importedPlayerSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().trim().min(1).max(40),
+}).passthrough();
+
+const importedGameSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().trim().max(80).nullable().optional(),
+  status: z.string().optional(),
+  startingCards: z.coerce.number().int().min(1),
+  stepDown: z.coerce.number().int().min(1),
+  includeForeheadRound: z.coerce.boolean().optional().default(false),
+  currentRoundIndex: z.coerce.number().int().min(0).optional(),
+  startedAt: z.string().optional(),
+  finishedAt: z.string().nullable().optional(),
+  createdAt: z.string().optional(),
+  updatedAt: z.string().optional(),
+}).passthrough();
+
+const importedGamePlayerSchema = z.object({
+  id: z.string().min(1),
+  gameId: z.string().min(1),
+  playerId: z.string().min(1),
+  seat: z.coerce.number().int().min(0),
+  createdAt: z.string().optional(),
+}).passthrough();
+
+const importedRoundSchema = z.object({
+  id: z.string().min(1),
+  gameId: z.string().min(1),
+  index: z.coerce.number().int().min(0),
+  cardCount: z.coerce.number().int().min(0),
+  label: z.string(),
+  type: z.string().optional(),
+  isCompleted: z.coerce.boolean().optional(),
+  completedAt: z.string().optional(),
+  createdAt: z.string().optional(),
+}).passthrough();
+
+const importedRoundScoreSchema = z.object({
+  id: z.string().min(1),
+  roundId: z.string().min(1),
+  gamePlayerId: z.string().min(1),
+  playerId: z.string().min(1),
+  bid: z.coerce.number().int().min(0),
+  tricksWon: z.coerce.number().int().min(0),
+  bonusAwarded: z.coerce.boolean().optional(),
+  points: z.coerce.number().int().optional(),
+  createdAt: z.string().optional(),
+  updatedAt: z.string().optional(),
+}).passthrough();
+
+const playerMatchSchema = z.object({
+  importedPlayerId: z.string().min(1),
+  targetPlayerId: z.string().min(1).optional().nullable(),
+  action: z.enum(['merge', 'create']),
+  newName: z.string().trim().min(1).optional(),
+});
+
+const importPayloadSchema = z.object({
+  players: z.array(importedPlayerSchema).optional().default([]),
+  games: z.array(importedGameSchema).optional().default([]),
+  gamePlayers: z.array(importedGamePlayerSchema).optional().default([]),
+  rounds: z.array(importedRoundSchema).optional().default([]),
+  roundScores: z.array(importedRoundScoreSchema).optional().default([]),
+  playerMatches: z.array(playerMatchSchema).min(1),
+});
+
 const routeParamsSchema = z.object({
   id: z.string().min(1),
   roundIndex: z.coerce.number().int().min(0),
@@ -201,6 +269,224 @@ router.get('/export', async (_request, response) => {
       2,
     ),
   );
+});
+
+function normalizePlayerName(name) {
+  return name.trim().toLowerCase();
+}
+
+async function resolveImportPlayerMatches(existingPlayers, importedPlayers, playerMatches) {
+  const existingPlayersById = new Map(existingPlayers.map((player) => [player.id, player]));
+  const existingNames = new Map(existingPlayers.map((player) => [normalizePlayerName(player.name), player]));
+  const playerIdMap = new Map();
+  const createdPlayers = [];
+  const createNames = new Set();
+
+  for (const match of playerMatches) {
+    const importedPlayer = importedPlayers.find((player) => player.id === match.importedPlayerId);
+    if (!importedPlayer) {
+      throw new Error(`Imported player ${match.importedPlayerId} was not found.`);
+    }
+
+    if (match.action === 'merge') {
+      if (!match.targetPlayerId) {
+        throw new Error(`Merge target missing for imported player ${importedPlayer.name}.`);
+      }
+
+      const targetPlayer = existingPlayersById.get(match.targetPlayerId);
+      if (!targetPlayer) {
+        throw new Error(`Target player ${match.targetPlayerId} was not found.`);
+      }
+
+      playerIdMap.set(importedPlayer.id, targetPlayer.id);
+      continue;
+    }
+
+    const newName = match.newName?.trim() || importedPlayer.name;
+    const normalizedNewName = normalizePlayerName(newName);
+
+    if (existingNames.has(normalizedNewName)) {
+      throw new Error(`Cannot create player "${newName}" because that name already exists.`);
+    }
+
+    if (createNames.has(normalizedNewName)) {
+      throw new Error(`Cannot create duplicate new player name "${newName}" within the import.`);
+    }
+
+    createNames.add(normalizedNewName);
+
+    const createdPlayer = await prisma.player.create({
+      data: {
+        name: newName,
+      },
+    });
+
+    existingPlayersById.set(createdPlayer.id, createdPlayer);
+    existingNames.set(normalizedNewName, createdPlayer);
+    playerIdMap.set(importedPlayer.id, createdPlayer.id);
+    createdPlayers.push(createdPlayer);
+  }
+
+  return {
+    playerIdMap,
+    createdPlayers,
+  };
+}
+
+async function importGamesFromExport(exportPayload, playerIdMap) {
+  const gamesById = new Map(exportPayload.games.map((game) => [game.id, game]));
+  const gamePlayersByGameId = new Map();
+  const roundsByGameId = new Map();
+  const roundScoresByRoundId = new Map();
+
+  for (const gamePlayer of exportPayload.gamePlayers) {
+    const collection = gamePlayersByGameId.get(gamePlayer.gameId) || [];
+    collection.push(gamePlayer);
+    gamePlayersByGameId.set(gamePlayer.gameId, collection);
+  }
+
+  for (const round of exportPayload.rounds) {
+    const collection = roundsByGameId.get(round.gameId) || [];
+    collection.push(round);
+    roundsByGameId.set(round.gameId, collection);
+  }
+
+  for (const roundScore of exportPayload.roundScores) {
+    const collection = roundScoresByRoundId.get(roundScore.roundId) || [];
+    collection.push(roundScore);
+    roundScoresByRoundId.set(roundScore.roundId, collection);
+  }
+
+  const gamePlayerIdMap = new Map();
+  const roundIdMap = new Map();
+  let roundScoreCount = 0;
+  let importedGameCount = 0;
+
+  for (const importedGame of exportPayload.games) {
+    const importedGamePlayers = gamePlayersByGameId.get(importedGame.id) || [];
+    const importedRounds = roundsByGameId.get(importedGame.id) || [];
+
+    const createdGame = await prisma.game.create({
+      data: {
+        title: importedGame.title || createDefaultGameTitle(),
+        status: importedGame.status || 'finished',
+        startingCards: importedGame.startingCards,
+        stepDown: importedGame.stepDown,
+        includeForeheadRound: importedGame.includeForeheadRound ?? false,
+        currentRoundIndex: importedGame.currentRoundIndex ?? 0,
+        startedAt: importedGame.startedAt ? new Date(importedGame.startedAt) : undefined,
+        finishedAt: importedGame.finishedAt ? new Date(importedGame.finishedAt) : undefined,
+        createdAt: importedGame.createdAt ? new Date(importedGame.createdAt) : undefined,
+        updatedAt: importedGame.updatedAt ? new Date(importedGame.updatedAt) : undefined,
+        gamePlayers: {
+          create: importedGamePlayers.map((gamePlayer) => {
+            const playerId = playerIdMap.get(gamePlayer.playerId);
+            if (!playerId) {
+              throw new Error(`Imported game player ${gamePlayer.id} references an unknown player.`);
+            }
+
+            return {
+              playerId,
+              seat: gamePlayer.seat,
+              createdAt: gamePlayer.createdAt ? new Date(gamePlayer.createdAt) : undefined,
+            };
+          }),
+        },
+        rounds: {
+          create: importedRounds.map((round) => ({
+            index: round.index,
+            cardCount: round.cardCount,
+            label: round.label,
+            type: round.type || 'standard',
+            isCompleted: round.isCompleted ?? false,
+            completedAt: round.completedAt ? new Date(round.completedAt) : undefined,
+            createdAt: round.createdAt ? new Date(round.createdAt) : undefined,
+          })),
+        },
+      },
+      include: {
+        gamePlayers: true,
+        rounds: true,
+      },
+    });
+
+    const createdGamePlayers = createdGame.gamePlayers;
+    const createdRounds = createdGame.rounds;
+
+    for (const gamePlayer of importedGamePlayers) {
+      const createdGamePlayer = createdGamePlayers.find(
+        (created) => created.seat === gamePlayer.seat && created.playerId === playerIdMap.get(gamePlayer.playerId),
+      );
+      if (!createdGamePlayer) {
+        throw new Error(`Failed to import game player ${gamePlayer.id} for game ${importedGame.id}.`);
+      }
+
+      gamePlayerIdMap.set(gamePlayer.id, createdGamePlayer.id);
+    }
+
+    for (const round of createdRounds) {
+      const importedRound = importedRounds.find((candidate) => candidate.index === round.index);
+      if (!importedRound) {
+        throw new Error(`Failed to import round for game ${importedGame.id}.`);
+      }
+
+      roundIdMap.set(importedRound.id, round.id);
+    }
+
+    const importedRoundScores = importedRounds.flatMap((round) => roundScoresByRoundId.get(round.id) || []);
+    const scoreItems = importedRoundScores.map((score) => {
+      const roundId = roundIdMap.get(score.roundId);
+      const gamePlayerId = gamePlayerIdMap.get(score.gamePlayerId);
+      const playerId = playerIdMap.get(score.playerId);
+
+      if (!roundId || !gamePlayerId || !playerId) {
+        throw new Error(`Imported round score ${score.id} references unknown round, player, or game player.`);
+      }
+
+      return {
+        roundId,
+        gamePlayerId,
+        playerId,
+        bid: score.bid,
+        tricksWon: score.tricksWon,
+        bonusAwarded: score.bonusAwarded ?? false,
+        points: score.points ?? 0,
+        createdAt: score.createdAt ? new Date(score.createdAt) : undefined,
+      };
+    });
+
+    if (scoreItems.length) {
+      await prisma.roundScore.createMany({
+        data: scoreItems,
+      });
+      roundScoreCount += scoreItems.length;
+    }
+
+    importedGameCount += 1;
+  }
+
+  return {
+    importedGameCount,
+    roundScoreCount,
+  };
+}
+
+router.post('/import', async (request, response) => {
+  const payload = importPayloadSchema.parse(request.body);
+  const existingPlayers = await prisma.player.findMany();
+  const { playerIdMap, createdPlayers } = await resolveImportPlayerMatches(
+    existingPlayers,
+    payload.players,
+    payload.playerMatches,
+  );
+
+  const { importedGameCount, roundScoreCount } = await importGamesFromExport(payload, playerIdMap);
+
+  response.status(201).json({
+    importedGames: importedGameCount,
+    importedPlayers: createdPlayers.length,
+    importedRoundScores: roundScoreCount,
+  });
 });
 
 router.post('/', async (request, response) => {
