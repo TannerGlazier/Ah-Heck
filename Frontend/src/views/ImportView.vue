@@ -89,7 +89,7 @@ function applyMappings() {
   });
 }
 
-function handleFileChange(event) {
+async function handleFileChange(event) {
   const file = event.target.files?.[0];
   if (!file) {
     return;
@@ -98,36 +98,31 @@ function handleFileChange(event) {
   resetImportState();
   fileName.value = file.name;
 
-  const reader = new FileReader();
-  reader.onload = () => {
-    try {
-      const parsed = JSON.parse(reader.result);
+  try {
+    const text = await file.text();
+    const parsed = JSON.parse(text);
 
-      if (!parsed || typeof parsed !== 'object') {
-        throw new Error('The file does not contain a valid export object.');
-      }
-
-      if (!Array.isArray(parsed.players) || !Array.isArray(parsed.games)) {
-        throw new Error('The export file must include players and games arrays.');
-      }
-
-      importedData.value = parsed;
-      
-      // Ensure existing players are loaded before applying mappings
-      if (!existingPlayers.value.length) {
-        await loadExistingPlayers();
-      }
-      
-      applyMappings();
-      successMessage.value = '';
-      errorMessage.value = '';
-    } catch (error) {
-      importedData.value = null;
-      errorMessage.value = error.message || 'Unable to parse the imported JSON file.';
+    if (!parsed || typeof parsed !== 'object') {
+      throw new Error('The file does not contain a valid export object.');
     }
-  };
 
-  reader.readAsText(file);
+    if (!Array.isArray(parsed.players) || !Array.isArray(parsed.games)) {
+      throw new Error('The export file must include players and games arrays.');
+    }
+
+    importedData.value = parsed;
+
+    if (!existingPlayers.value.length) {
+      await loadExistingPlayers();
+    }
+
+    applyMappings();
+    successMessage.value = '';
+    errorMessage.value = '';
+  } catch (error) {
+    importedData.value = null;
+    errorMessage.value = error.message || 'Unable to parse the imported JSON file.';
+  }
 }
 
 function setPlayerMapping(importedPlayerId, nextValue) {
